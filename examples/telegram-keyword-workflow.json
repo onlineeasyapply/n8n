@@ -1,0 +1,449 @@
+{
+  "name": "Telegram 语音关键词分析工作流",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": ["message"]
+      },
+      "id": "telegram-trigger-1",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [250, 300],
+      "webhookId": "telegram-webhook",
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-api-credentials",
+          "name": "Telegram API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.message.voice }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "if-voice-message",
+      "name": "检查是否为语音消息",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{ $credentials.accessToken }}/getFile",
+        "method": "GET",
+        "qs": {
+          "file_id": "={{ $json.message.voice.file_id }}"
+        }
+      },
+      "id": "get-voice-file-path",
+      "name": "获取语音文件路径",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [650, 300],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-api-credentials",
+          "name": "Telegram API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.telegram.org/file/bot{{ $credentials.accessToken }}/{{ $json.result.file_path }}",
+        "method": "GET",
+        "responseFormat": "file"
+      },
+      "id": "download-voice-file",
+      "name": "下载语音文件",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [850, 300],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-api-credentials",
+          "name": "Telegram API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "url": "https://api.openai.com/v1/audio/transcriptions",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "formData",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "file",
+              "value": "",
+              "parameterType": "formBinaryData"
+            },
+            {
+              "name": "model",
+              "value": "whisper-1"
+            },
+            {
+              "name": "language",
+              "value": "zh"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "openai-whisper",
+      "name": "OpenAI Whisper 语音转文字",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1050, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-api-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "operation": "create",
+        "model": "gpt-4o",
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "你是一名市场分析专家。基于用户提到的行业，生成3个最有效的搜索查询指令，用来寻找这个行业里做得好的同行的官方网站或营销案例。"
+            },
+            {
+              "role": "user",
+              "content": "={{ $json.text }}\n\n请直接返回这3个搜索查询指令，每个指令占一行，不要添加任何多余的解释。"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "id": "generate-search-queries",
+      "name": "AI 生成搜索查询",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1.1,
+      "position": [1250, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-api-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ $json.choices[0].message.content.split('\\n').filter(line => line.trim()).map(query => ({ query: query.trim() })) }}",
+        "options": {}
+      },
+      "id": "split-queries",
+      "name": "拆分搜索查询",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [1450, 300]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "loop-queries",
+      "name": "循环处理每个查询",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [1650, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://serpapi.com/search",
+        "method": "GET",
+        "qs": {
+          "q": "={{ $json.query }}",
+          "api_key": "={{ $credentials.apiKey }}",
+          "engine": "google",
+          "num": "10",
+          "hl": "zh-cn"
+        }
+      },
+      "id": "google-search",
+      "name": "执行 Google 搜索",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1850, 300],
+      "credentials": {
+        "serpApi": {
+          "id": "serp-api-credentials",
+          "name": "SerpAPI"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "aggregate-results",
+      "name": "聚合搜索结果",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [2050, 300]
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "operation": "create",
+        "model": "gpt-4o",
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "你是一名顶级的 SEO 和数字营销专家。请仔细分析以下的 Google 搜索结果（包含标题和摘要），总结出这些同行在营销推广中最常使用的核心关键词 (Keywords) 和营销短语 (Marketing Phrases)。\n\n请将这些关键词和短语整理成一个用逗号分隔的列表，例如：\"有机咖啡豆, 手冲咖啡, 下午茶优惠, 舒适环境, Instagram 打卡\"。"
+            },
+            {
+              "role": "user",
+              "content": "=[搜索结果开始]\n{{ $json.organic_results ? JSON.stringify($json.organic_results, null, 2) : JSON.stringify($json, null, 2) }}\n[搜索结果结束]\n\n请提炼出关键词列表。"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "id": "analyze-keywords",
+      "name": "AI 分析并提取关键词",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1.1,
+      "position": [2250, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-api-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SPREADSHEET_ID_HERE",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "时间": "={{ $now.toISO() }}",
+            "查询的行业": "={{ $node['OpenAI Whisper 语音转文字'].json.text }}",
+            "关键词列表": "={{ $json.choices[0].message.content }}",
+            "聊天ID": "={{ $node['Telegram Trigger'].json.message.chat.id }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "save-to-sheets",
+      "name": "保存到 Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [2450, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-credentials",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $node['Telegram Trigger'].json.message.chat.id }}",
+        "text": "=✅ 任务完成！\n\n您查询的行业【{{ $node['OpenAI Whisper 语音转文字'].json.text }}】的同行关键词已分析完毕并存入 Google Sheet。\n\n部分核心关键词包括：\n{{ $node['AI 分析并提取关键词'].json.choices[0].message.content }}\n\n您可以点击下方链接查看完整表格：\nhttps://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID_HERE",
+        "additionalFields": {}
+      },
+      "id": "send-telegram-notification",
+      "name": "发送 Telegram 通知",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [2650, 300],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-api-credentials",
+          "name": "Telegram API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "检查是否为语音消息",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "检查是否为语音消息": {
+      "main": [
+        [
+          {
+            "node": "获取语音文件路径",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "获取语音文件路径": {
+      "main": [
+        [
+          {
+            "node": "下载语音文件",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "下载语音文件": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Whisper 语音转文字",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Whisper 语音转文字": {
+      "main": [
+        [
+          {
+            "node": "AI 生成搜索查询",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI 生成搜索查询": {
+      "main": [
+        [
+          {
+            "node": "拆分搜索查询",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "拆分搜索查询": {
+      "main": [
+        [
+          {
+            "node": "循环处理每个查询",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "循环处理每个查询": {
+      "main": [
+        [
+          {
+            "node": "执行 Google 搜索",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "执行 Google 搜索": {
+      "main": [
+        [
+          {
+            "node": "聚合搜索结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "聚合搜索结果": {
+      "main": [
+        [
+          {
+            "node": "AI 分析并提取关键词",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI 分析并提取关键词": {
+      "main": [
+        [
+          {
+            "node": "保存到 Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "保存到 Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "发送 Telegram 通知",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "createdAt": "2025-11-04T00:00:00.000Z",
+  "updatedAt": "2025-11-04T00:00:00.000Z",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "Telegram",
+      "id": "telegram-tag"
+    },
+    {
+      "name": "AI",
+      "id": "ai-tag"
+    },
+    {
+      "name": "关键词分析",
+      "id": "keyword-tag"
+    }
+  ],
+  "triggerCount": 0,
+  "versionId": "1"
+}

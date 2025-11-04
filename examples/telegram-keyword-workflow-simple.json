@@ -1,0 +1,343 @@
+{
+  "name": "Telegram 语音关键词分析工作流（简化版）",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": ["message"]
+      },
+      "id": "telegram-trigger-1",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [250, 300],
+      "webhookId": "telegram-webhook-simple",
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-api-credentials",
+          "name": "Telegram API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.message.voice }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "if-voice-message",
+      "name": "检查是否为语音消息",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{ $credentials.accessToken }}/getFile",
+        "method": "GET",
+        "qs": {
+          "file_id": "={{ $json.message.voice.file_id }}"
+        }
+      },
+      "id": "get-voice-file-path",
+      "name": "获取语音文件路径",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [650, 300],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-api-credentials",
+          "name": "Telegram API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.telegram.org/file/bot{{ $credentials.accessToken }}/{{ $json.result.file_path }}",
+        "method": "GET",
+        "responseFormat": "file"
+      },
+      "id": "download-voice-file",
+      "name": "下载语音文件",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [850, 300],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-api-credentials",
+          "name": "Telegram API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "url": "https://api.openai.com/v1/audio/transcriptions",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "formData",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "file",
+              "value": "",
+              "parameterType": "formBinaryData"
+            },
+            {
+              "name": "model",
+              "value": "whisper-1"
+            },
+            {
+              "name": "language",
+              "value": "zh"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "openai-whisper",
+      "name": "OpenAI Whisper 语音转文字",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1050, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-api-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "operation": "create",
+        "model": "gpt-4o",
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "你是一名资深的市场营销和 SEO 专家。基于用户提到的行业或业务类型，请根据你的专业知识和行业理解，分析并生成该行业中最有效的营销关键词和短语。\n\n请提供：\n1. 核心产品/服务关键词（5-8个）\n2. 营销卖点短语（5-8个）\n3. 目标客户搜索词（5-8个）\n\n输出格式：用逗号分隔的关键词列表，例如：\"有机咖啡豆, 手冲咖啡, 精品咖啡, 下午茶优惠, 舒适环境, Instagram 打卡, 咖啡拉花, 咖啡教学\""
+            },
+            {
+              "role": "user",
+              "content": "=请为以下行业生成营销关键词：\n\n{{ $json.text }}\n\n请直接返回关键词列表，用逗号分隔，不要添加编号或分类标题。"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.7,
+          "maxTokens": 500
+        }
+      },
+      "id": "generate-keywords",
+      "name": "AI 生成行业关键词",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1.1,
+      "position": [1250, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-api-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SPREADSHEET_ID_HERE",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "时间": "={{ $now.toISO() }}",
+            "查询的行业": "={{ $node['OpenAI Whisper 语音转文字'].json.text }}",
+            "关键词列表": "={{ $json.choices[0].message.content }}",
+            "聊天ID": "={{ $node['Telegram Trigger'].json.message.chat.id }}",
+            "用户名": "={{ $node['Telegram Trigger'].json.message.from.first_name || '' }} {{ $node['Telegram Trigger'].json.message.from.last_name || '' }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "save-to-sheets",
+      "name": "保存到 Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1450, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-credentials",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $node['Telegram Trigger'].json.message.chat.id }}",
+        "text": "=✅ 关键词分析完成！\n\n📊 您查询的行业：【{{ $node['OpenAI Whisper 语音转文字'].json.text }}】\n\n🔑 推荐的营销关键词：\n{{ $node['AI 生成行业关键词'].json.choices[0].message.content }}\n\n💾 结果已保存到 Google Sheet\n📋 查看完整数据：https://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID_HERE\n\n💡 提示：您可以继续发送其他行业的语音消息进行分析。",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "send-telegram-notification",
+      "name": "发送 Telegram 通知",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1650, 300],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-api-credentials",
+          "name": "Telegram API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.message.chat.id }}",
+        "text": "=❌ 抱歉，我只能处理语音消息。\n\n请发送一条语音消息，描述您想分析的行业，例如：\n\n🎤 \"我想了解咖啡店的营销关键词\"\n🎤 \"帮我分析健身房行业的推广关键词\"\n🎤 \"生成在线教育平台的 SEO 关键词\"",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "send-error-message",
+      "name": "发送错误提示",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [450, 500],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-api-credentials",
+          "name": "Telegram API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "检查是否为语音消息",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "检查是否为语音消息": {
+      "main": [
+        [
+          {
+            "node": "获取语音文件路径",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "发送错误提示",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "获取语音文件路径": {
+      "main": [
+        [
+          {
+            "node": "下载语音文件",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "下载语音文件": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Whisper 语音转文字",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Whisper 语音转文字": {
+      "main": [
+        [
+          {
+            "node": "AI 生成行业关键词",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI 生成行业关键词": {
+      "main": [
+        [
+          {
+            "node": "保存到 Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "保存到 Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "发送 Telegram 通知",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "createdAt": "2025-11-04T00:00:00.000Z",
+  "updatedAt": "2025-11-04T00:00:00.000Z",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "Telegram",
+      "id": "telegram-tag"
+    },
+    {
+      "name": "AI",
+      "id": "ai-tag"
+    },
+    {
+      "name": "关键词分析",
+      "id": "keyword-tag"
+    },
+    {
+      "name": "简化版",
+      "id": "simple-tag"
+    }
+  ],
+  "triggerCount": 0,
+  "versionId": "1"
+}
