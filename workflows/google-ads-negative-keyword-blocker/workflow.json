@@ -1,0 +1,1522 @@
+{
+  "name": "Google Ads · 搜索词自动否定关键词 (Auto Block Search Terms)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 📌 总览\n这是一个两段式的「Google Ads 搜索词否定关键词自动化」工作流：\n\n**第一段（本行下方）：扫描并生成待审核清单**\n每周拉取 Google Ads 搜索词报表，按规则 + AI 判断出「低流量／低点击率／低转化率／客服类词／非广告产品词」，写入 Google Sheet 待审核，并发邮件提醒。\n\n**第二段（画布下方）：审核通过后自动写入否定关键词**\n每天检查表格里 Approved=Y 且未执行的行，调用 Google Ads API 把它们加到对应 Campaign 的否定关键词，并把执行结果写回表格、发确认邮件。\n\n⚠️ 默认**不会**自动屏蔽任何词，必须人工在表格里把 Approved 填 Y 才会真正写入 Google Ads。",
+        "width": 520,
+        "height": 420
+      },
+      "id": "d330e35c-2b93-4f6b-9d06-c40fff854046",
+      "name": "Note e8941a",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ⚙️ 使用前必须配置\n1. 打开 **Config** 节点，填写：\n   - customerId / loginCustomerId（Google Ads 账号 ID，纯数字不带横线）\n   - spreadsheetId（用来存待审核清单的 Google Sheet ID）\n   - businessDescription（你的产品/业务描述，给 AI 判断用）\n   - customerServiceKeywords / nonProductKeywords（可在默认词表基础上增删）\n   - notifyEmail（接收提醒邮件的地址）\n   - 各阈值（minImpressions / minCtr / minConversionRate 等）\n2. 在 HTTP Request、Google Sheets、Gmail、Anthropic Chat Model 节点上分别绑定你自己的凭据（credentials）。\n3. Google Sheet 需要一个名为 \"Pending Review\" 的工作表，表头见 README。\n4. Part 2 里有一个同样的 **Config (Apply)** 节点，需要填同样的 customerId / spreadsheetId / notifyEmail。\n5. 详细说明见同目录下的 README.md。",
+        "width": 520,
+        "height": 420
+      },
+      "id": "aa8edca2-1c17-45e6-ae18-ee4cfbcf384b",
+      "name": "Note 631fb9",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "04fe749a-c608-41fe-9b09-501e6153fa42",
+      "name": "Weekly Scan Trigger (周一 08:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -140,
+        -60
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "08a994f4-bc47-49fe-9ab6-51e4236540a1",
+      "name": "手动测试运行",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -140,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "41687a91-aeaf-464c-96e5-33aefdc3bf16",
+              "name": "customerId",
+              "value": "1234567890",
+              "type": "string"
+            },
+            {
+              "id": "8b7baf1b-53f2-442e-9bea-ff686c2dd6d6",
+              "name": "loginCustomerId",
+              "value": "1234567890",
+              "type": "string"
+            },
+            {
+              "id": "23af9c4d-58e7-417f-bc05-dca497071c04",
+              "name": "lookbackDays",
+              "value": 30,
+              "type": "number"
+            },
+            {
+              "id": "9b31cb66-7298-42cf-81f0-b67b19f831a4",
+              "name": "minImpressions",
+              "value": 10,
+              "type": "number"
+            },
+            {
+              "id": "13e0e8ec-d27c-4a96-8783-3843272835aa",
+              "name": "minClicksForCtrCheck",
+              "value": 5,
+              "type": "number"
+            },
+            {
+              "id": "d3d5e5eb-ad46-4f19-8217-c81b72c40f46",
+              "name": "minCtr",
+              "value": 0.01,
+              "type": "number"
+            },
+            {
+              "id": "248ed681-c5c8-4dcc-a17f-9bb4ef378ed4",
+              "name": "minClicksForConversionCheck",
+              "value": 15,
+              "type": "number"
+            },
+            {
+              "id": "9df7a047-ccc1-43ad-be82-c963e00c1afd",
+              "name": "minConversionRate",
+              "value": 0.005,
+              "type": "number"
+            },
+            {
+              "id": "e9fb9021-775d-4f60-90a0-c8e890188a86",
+              "name": "aiReviewEnabled",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "37d6fc55-122d-4006-bfb4-cb7239dd218e",
+              "name": "aiReviewMinCostMicros",
+              "value": 5000000,
+              "type": "number"
+            },
+            {
+              "id": "7fce6fd6-d323-4c4f-a04a-ae42b409ad57",
+              "name": "aiBatchSize",
+              "value": 25,
+              "type": "number"
+            },
+            {
+              "id": "b2636562-a0c6-470d-abee-9fc2e68b90bd",
+              "name": "businessDescription",
+              "value": "示例：我们销售 XX 品牌的儿童电动牙刷及配件，核心产品词包括：电动牙刷、儿童牙刷、替换刷头、软毛牙刷等。请替换成你自己的业务描述。",
+              "type": "string"
+            },
+            {
+              "id": "7662e50f-733e-4ca2-9f33-427969092e6a",
+              "name": "customerServiceKeywords",
+              "value": "客服,人工客服,客服电话,售后,退货,退款,换货,保修,发票,物流,快递,催单,投诉,差评,联系方式,客服微信,customer service,live chat,phone number,contact us,refund,return policy,complaint,cancel order,warranty,invoice,tracking number",
+              "type": "string"
+            },
+            {
+              "id": "7588cfa9-8587-46f0-8957-b58dadb2e594",
+              "name": "nonProductKeywords",
+              "value": "免费,破解,盗版,教程,招聘,兼职,加盟,代理,批发,二手,租赁,论文,简历,how to make,diy,recipe,free download,crack,jobs,hiring,wholesale,used,rental,pdf",
+              "type": "string"
+            },
+            {
+              "id": "eadbc6af-f8a8-4eb6-bfd8-472e867a7179",
+              "name": "spreadsheetId",
+              "value": "YOUR_GOOGLE_SHEET_ID",
+              "type": "string"
+            },
+            {
+              "id": "c770af05-ebf2-4620-b3a8-c1fd0d7e5563",
+              "name": "reviewSheetName",
+              "value": "Pending Review",
+              "type": "string"
+            },
+            {
+              "id": "c7ff0cba-1c99-4034-94fe-a04c5854eb1a",
+              "name": "notifyEmail",
+              "value": "onlineadseasyapply@gmail.com",
+              "type": "string"
+            },
+            {
+              "id": "35bbe817-8182-47fe-9d68-df18996ecc87",
+              "name": "matchTypePerformance",
+              "value": "EXACT",
+              "type": "string"
+            },
+            {
+              "id": "5da150a9-c5ee-478f-98ea-94c69bed5c7c",
+              "name": "matchTypeSemantic",
+              "value": "PHRASE",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "21c08380-29d3-4600-b335-a836feb062a6",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        100,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $input.item.json;\nconst now = DateTime.now();\n// 用昨天作为截止日期，避免当天数据还没跑完\nconst dateTo = now.minus({ days: 1 }).toFormat('yyyy-LL-dd');\nconst dateFrom = now.minus({ days: Number(cfg.lookbackDays) || 30 }).toFormat('yyyy-LL-dd');\n\nconst gaqlQuery = `\nSELECT\n  search_term_view.search_term,\n  search_term_view.status,\n  campaign.id,\n  campaign.name,\n  ad_group.id,\n  ad_group.name,\n  metrics.impressions,\n  metrics.clicks,\n  metrics.ctr,\n  metrics.conversions,\n  metrics.conversions_from_interactions_rate,\n  metrics.cost_micros\nFROM search_term_view\nWHERE segments.date BETWEEN '${dateFrom}' AND '${dateTo}'\n  AND campaign.status = 'ENABLED'\nORDER BY metrics.cost_micros DESC\n`.trim();\n\nreturn [{ json: { ...cfg, dateFrom, dateTo, gaqlQuery } }];"
+      },
+      "id": "4b8775c1-d4b2-4159-950a-ed9e14080985",
+      "name": "Build GAQL Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        340,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://googleads.googleapis.com/v20/customers/{{ $json.customerId }}/googleAds:search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleAdsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "developer-token",
+              "value": "={{ $credentials.developerToken }}"
+            },
+            {
+              "name": "login-customer-id",
+              "value": "={{ $json.loginCustomerId || $json.customerId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.gaqlQuery, pageSize: 10000 }) }}",
+        "options": {}
+      },
+      "id": "5b3e5f26-cb4e-486b-b8e3-1572cb202488",
+      "name": "GAQL: 获取搜索词报表",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        580,
+        40
+      ],
+      "credentials": {
+        "googleAdsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Ads account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Google Ads REST 返回 { results: [...] }\nconst rows = ($input.first().json.results) || [];\n\nreturn rows.map((r) => {\n  const impressions = Number(r.metrics?.impressions || 0);\n  const clicks = Number(r.metrics?.clicks || 0);\n  const ctr = r.metrics?.ctr !== undefined\n    ? Number(r.metrics.ctr)\n    : (impressions > 0 ? clicks / impressions : 0);\n  const conversions = Number(r.metrics?.conversions || 0);\n  const conversionRate = r.metrics?.conversionsFromInteractionsRate !== undefined\n    ? Number(r.metrics.conversionsFromInteractionsRate)\n    : (clicks > 0 ? conversions / clicks : 0);\n  const costMicros = Number(r.metrics?.costMicros || 0);\n\n  return {\n    json: {\n      searchTerm: r.searchTermView?.searchTerm || '',\n      searchTermStatus: r.searchTermView?.status || '',\n      campaignId: r.campaign?.id || '',\n      campaignName: r.campaign?.name || '',\n      adGroupId: r.adGroup?.id || '',\n      adGroupName: r.adGroup?.name || '',\n      impressions,\n      clicks,\n      ctr,\n      conversions,\n      conversionRate,\n      cost: costMicros / 1000000,\n    },\n  };\n});"
+      },
+      "id": "77fac9aa-4189-4bbb-baf2-5ea96b796793",
+      "name": "Flatten Search Term Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        820,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\n\nconst csKeywords = (cfg.customerServiceKeywords || '')\n  .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);\nconst npKeywords = (cfg.nonProductKeywords || '')\n  .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);\n\nfunction matchesAny(term, list) {\n  const t = (term || '').toLowerCase();\n  return list.some((kw) => kw && t.includes(kw));\n}\n\nreturn $input.all().map((item) => {\n  const d = item.json;\n  const reasons = [];\n\n  // 低流量：展示次数太少\n  const lowVolume = d.impressions < Number(cfg.minImpressions);\n  if (lowVolume) reasons.push('LOW_VOLUME');\n\n  // 低搜索/点击率：有一定展示但点击率过低（点击数需达到阈值才有统计意义）\n  const lowCtr = d.clicks >= Number(cfg.minClicksForCtrCheck) && d.ctr < Number(cfg.minCtr);\n  if (lowCtr) reasons.push('LOW_CTR');\n\n  // 低转化率：点击数够多但几乎不转化\n  const lowConversion = d.clicks >= Number(cfg.minClicksForConversionCheck)\n    && d.conversionRate < Number(cfg.minConversionRate);\n  if (lowConversion) reasons.push('LOW_CONVERSION');\n\n  // 客服类词 / 非产品词：关键词黑名单命中\n  const isCustomerService = matchesAny(d.searchTerm, csKeywords);\n  if (isCustomerService) reasons.push('CUSTOMER_SERVICE');\n\n  const isNonProduct = matchesAny(d.searchTerm, npKeywords);\n  if (isNonProduct) reasons.push('NON_PRODUCT_BLACKLIST');\n\n  const ruleFlagged = reasons.length > 0;\n\n  // 规则没命中的词，如果花费不低，才丢给 AI 复核是否是客服词/非产品词，控制 AI 成本\n  const costAboveAiThreshold = (d.cost * 1000000) >= Number(cfg.aiReviewMinCostMicros || 0);\n  const needsAiReview = !!cfg.aiReviewEnabled && !ruleFlagged && costAboveAiThreshold;\n\n  return { json: { ...d, reasons, ruleFlagged, needsAiReview } };\n});"
+      },
+      "id": "a108a125-bcdb-4594-9d68-c6dec0bc3a10",
+      "name": "Apply Rule-Based Flags",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c5aae731-3a47-4163-a6d3-d7c7d285d4f9",
+              "leftValue": "={{ $json.ruleFlagged }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "6aec8041-808f-4c2d-9290-367b64b65145",
+              "leftValue": "={{ $json.needsAiReview }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "03eb72aa-1605-4278-9d88-18cab67ad086",
+      "name": "命中规则或需AI复核",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        1300,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "96694197-91cf-4396-971a-6f34e63401da",
+              "leftValue": "={{ $json.needsAiReview }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f6ac13c0-13ce-484f-ac11-230ebc7e64db",
+      "name": "是否需要AI复核?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\nconst batchSize = Number(cfg.aiBatchSize) || 25;\nconst items = $input.all().map((i) => i.json);\n\nconst batches = [];\nfor (let i = 0; i < items.length; i += batchSize) {\n  batches.push(items.slice(i, i + batchSize));\n}\n\nreturn batches.map((batch) => ({\n  json: {\n    terms: batch.map((t) => ({\n      searchTerm: t.searchTerm,\n      campaignName: t.campaignName,\n      adGroupName: t.adGroupName,\n    })),\n    originalItems: batch,\n  },\n}));"
+      },
+      "id": "e6864363-876a-40cd-ad51-29b7aee33a63",
+      "name": "Build AI Batches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-4-20250514",
+          "cachedResultName": "Claude 4 Sonnet"
+        },
+        "options": {}
+      },
+      "id": "8cf88a75-b0fd-4287-84bb-524c6a3621e1",
+      "name": "Anthropic Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        1780,
+        140
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "REPLACE_ME",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=你是一名 Google Ads 账户优化助手。以下是广告主的产品/业务描述：\n{{ $('Config').first().json.businessDescription }}\n\n参考的「客服类词」关键词提示（不限于此列表）：{{ $('Config').first().json.customerServiceKeywords }}\n参考的「非产品相关词」关键词提示（不限于此列表）：{{ $('Config').first().json.nonProductKeywords }}\n\n请判断下面这批 Google Ads 搜索词中：\n- 哪些属于「客服类词」：用户明显是想找客服、售后、退款、发票、物流、联系方式等，而不是想购买/了解产品；\n- 哪些属于「与本业务产品完全无关的词」：例如搜索的是完全不同类别的商品、教程、招聘、盗版资源等。\n\n搜索词列表（JSON）：\n{{ JSON.stringify($json.terms) }}\n\n只返回一个 JSON 数组，不要包含任何其他文字、解释或 Markdown 代码块标记。数组中每个元素的格式为：\n{\"searchTerm\": \"原始搜索词\", \"isCustomerService\": true/false, \"isNonProduct\": true/false, \"reason\": \"一句话中文原因，两者都为 false 时可留空字符串\"}"
+      },
+      "id": "f7121081-6af7-4b69-a747-96d4058e3c97",
+      "name": "AI判断客服词/非产品词",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        2020,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const chainOutputs = $input.all();\nconst batches = $('Build AI Batches').all();\n\nconst flagged = [];\n\nfor (let i = 0; i < chainOutputs.length; i++) {\n  const raw = chainOutputs[i].json.text || '';\n  const original = (batches[i] && batches[i].json.originalItems) || [];\n\n  let parsed = [];\n  try {\n    const cleaned = raw.replace(/```json|```/g, '').trim();\n    parsed = JSON.parse(cleaned);\n  } catch (e) {\n    parsed = [];\n  }\n\n  const byTerm = {};\n  (Array.isArray(parsed) ? parsed : []).forEach((p) => { byTerm[p.searchTerm] = p; });\n\n  original.forEach((orig) => {\n    const ai = byTerm[orig.searchTerm];\n    if (ai && (ai.isCustomerService || ai.isNonProduct)) {\n      const reasons = [];\n      if (ai.isCustomerService) reasons.push('AI_CUSTOMER_SERVICE');\n      if (ai.isNonProduct) reasons.push('AI_NON_PRODUCT');\n      flagged.push({\n        json: {\n          ...orig,\n          reasons,\n          ruleFlagged: false,\n          aiFlagged: true,\n          aiReason: ai.reason || '',\n        },\n      });\n    }\n  });\n}\n\nreturn flagged;"
+      },
+      "id": "e5ece829-c10a-4156-af31-2afa553c8b81",
+      "name": "Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2260,
+        -140
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "00d375ed-a660-4f7f-8bab-f519adb251f2",
+      "name": "合并候选词",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2500,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\nconst now = new Date().toISOString();\n\nfunction suggestMatchType(reasons) {\n  const semanticReasons = ['CUSTOMER_SERVICE', 'NON_PRODUCT_BLACKLIST', 'AI_CUSTOMER_SERVICE', 'AI_NON_PRODUCT'];\n  const isSemantic = reasons.some((r) => semanticReasons.includes(r));\n  return isSemantic ? (cfg.matchTypeSemantic || 'PHRASE') : (cfg.matchTypePerformance || 'EXACT');\n}\n\nfunction reasonLabel(reasons) {\n  const map = {\n    LOW_VOLUME: '低流量(展示次数过低)',\n    LOW_CTR: '低搜索/点击率',\n    LOW_CONVERSION: '低转化率',\n    CUSTOMER_SERVICE: '客服类词(规则命中)',\n    NON_PRODUCT_BLACKLIST: '非广告产品词(规则命中)',\n    AI_CUSTOMER_SERVICE: '客服类词(AI判断)',\n    AI_NON_PRODUCT: '非广告产品词(AI判断)',\n  };\n  return reasons.map((r) => map[r] || r).join(' / ');\n}\n\nreturn $input.all().map((item) => {\n  const d = item.json;\n  const reasons = d.reasons || [];\n  const matchType = suggestMatchType(reasons);\n  const rowId = `${d.campaignId}__${(d.searchTerm || '').toLowerCase()}__${matchType}`;\n\n  return {\n    json: {\n      RowId: rowId,\n      Date: now.slice(0, 10),\n      CampaignId: d.campaignId,\n      CampaignName: d.campaignName,\n      AdGroupId: d.adGroupId,\n      AdGroupName: d.adGroupName,\n      SearchTerm: d.searchTerm,\n      SuggestedMatchType: matchType,\n      ReasonCode: reasons.join(','),\n      ReasonDetail: reasonLabel(reasons) + (d.aiReason ? ` — AI备注: ${d.aiReason}` : ''),\n      Impressions: d.impressions,\n      Clicks: d.clicks,\n      CTR: d.ctr,\n      Conversions: d.conversions,\n      Cost: d.cost,\n      Approved: '',\n      Applied: '',\n      AppliedAt: '',\n      Error: '',\n    },\n  };\n});"
+      },
+      "id": "798e9e8c-edc2-46c0-ba54-3526494496c3",
+      "name": "Build Review Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2740,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.spreadsheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "={{ $('Config').first().json.reviewSheetName }}",
+          "cachedResultName": "={{ $('Config').first().json.reviewSheetName }}"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "RowId"
+          ],
+          "value": {
+            "RowId": "={{ $json.RowId }}",
+            "Date": "={{ $json.Date }}",
+            "CampaignId": "={{ $json.CampaignId }}",
+            "CampaignName": "={{ $json.CampaignName }}",
+            "AdGroupId": "={{ $json.AdGroupId }}",
+            "AdGroupName": "={{ $json.AdGroupName }}",
+            "SearchTerm": "={{ $json.SearchTerm }}",
+            "SuggestedMatchType": "={{ $json.SuggestedMatchType }}",
+            "ReasonCode": "={{ $json.ReasonCode }}",
+            "ReasonDetail": "={{ $json.ReasonDetail }}",
+            "Impressions": "={{ $json.Impressions }}",
+            "Clicks": "={{ $json.Clicks }}",
+            "CTR": "={{ $json.CTR }}",
+            "Conversions": "={{ $json.Conversions }}",
+            "Cost": "={{ $json.Cost }}",
+            "Approved": "={{ $json.Approved }}",
+            "Applied": "={{ $json.Applied }}",
+            "AppliedAt": "={{ $json.AppliedAt }}",
+            "Error": "={{ $json.Error }}"
+          },
+          "schema": [
+            {
+              "id": "RowId",
+              "displayName": "RowId",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Date",
+              "displayName": "Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "CampaignId",
+              "displayName": "CampaignId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "CampaignName",
+              "displayName": "CampaignName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "AdGroupId",
+              "displayName": "AdGroupId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "AdGroupName",
+              "displayName": "AdGroupName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "SearchTerm",
+              "displayName": "SearchTerm",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "SuggestedMatchType",
+              "displayName": "SuggestedMatchType",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ReasonCode",
+              "displayName": "ReasonCode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ReasonDetail",
+              "displayName": "ReasonDetail",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Impressions",
+              "displayName": "Impressions",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Clicks",
+              "displayName": "Clicks",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "CTR",
+              "displayName": "CTR",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Conversions",
+              "displayName": "Conversions",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Cost",
+              "displayName": "Cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Approved",
+              "displayName": "Approved",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Applied",
+              "displayName": "Applied",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "AppliedAt",
+              "displayName": "AppliedAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Error",
+              "displayName": "Error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0e300e45-e603-41b2-963a-d71e03ec0b39",
+      "name": "写入/更新审核表",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        2980,
+        40
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\nconst rows = $input.all().map((i) => i.json);\n\nconst byReason = {};\nrows.forEach((r) => {\n  (r.ReasonCode || '').split(',').filter(Boolean).forEach((code) => {\n    byReason[code] = (byReason[code] || 0) + 1;\n  });\n});\n\nconst top = [...rows].sort((a, b) => b.Cost - a.Cost).slice(0, 30);\nconst lines = top.map((r) => `<tr><td>${r.CampaignName}</td><td>${r.SearchTerm}</td><td>${r.ReasonDetail}</td><td>${r.SuggestedMatchType}</td><td>${r.Impressions}</td><td>${r.Clicks}</td><td>${(r.CTR * 100).toFixed(2)}%</td><td>${Number(r.Cost).toFixed(2)}</td></tr>`).join('');\n\nconst summaryLine = Object.entries(byReason).map(([k, v]) => `${k}: ${v}`).join(' | ');\n\nconst html = `\n<p>本次 Google Ads 搜索词扫描发现 <b>${rows.length}</b> 条建议加入否定关键词的候选词（统计周期最近 ${cfg.lookbackDays} 天）。</p>\n<p>命中原因统计：${summaryLine || '无'}</p>\n<p>请打开审核表格，将确认要屏蔽的行 <b>Approved 列填写 Y</b>，系统会在下次「Daily Apply」运行时自动写入 Google Ads 否定关键词列表。</p>\n<p>审核表格：<a href=\"https://docs.google.com/spreadsheets/d/${cfg.spreadsheetId}/edit\">打开 Google Sheet</a></p>\n<table border=\"1\" cellpadding=\"6\" cellspacing=\"0\" style=\"border-collapse:collapse;font-family:sans-serif;font-size:13px;\">\n<tr style=\"background:#f2f2f2;\"><th>Campaign</th><th>Search Term</th><th>原因</th><th>建议匹配类型</th><th>展示</th><th>点击</th><th>CTR</th><th>花费</th></tr>\n${lines}\n</table>\n<p style=\"color:#888;font-size:12px;\">（仅展示花费最高的前 30 条，完整清单请查看表格）</p>\n`;\n\nreturn [{ json: { subject: `Google Ads 否定关键词候选清单待审核（共 ${rows.length} 条）`, html } }];"
+      },
+      "id": "bb6f9706-2c72-4ccb-85d7-2cd50dcf0e48",
+      "name": "Build Email Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3220,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Config').first().json.notifyEmail }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "8fd034f8-ee7a-4053-8c10-22c654af0c56",
+      "name": "发送审核提醒邮件",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        3460,
+        40
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_ME",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## 🚀 第二段：把审核通过的词写入 Google Ads 否定关键词\n每天检查 **Pending Review** 表里 `Approved = Y` 且 `Applied != Y` 的行，按 Campaign 分组后调用 Google Ads API `campaignCriteria:mutate`，把每个搜索词以建议的匹配类型（EXACT/PHRASE）加为该 Campaign 的**否定关键词**。\n\n执行结果（成功/失败）会写回表格的 Applied / AppliedAt / Error 列，并发送执行结果邮件。\n失败的行 Applied 会被标记为 `ERROR`，下次运行会自动重试。",
+        "width": 520,
+        "height": 320
+      },
+      "id": "a08ddce5-7789-462d-9ad1-4812ff44cd49",
+      "name": "Note a8fd3b",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "e71d0618-5c6a-4235-bc61-d5600fc1cc5d",
+      "name": "Daily Apply Trigger (每天09:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -140,
+        900
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "9bfa4a1c-3793-4eb8-964e-c66f4326df9a",
+      "name": "手动执行：写入已批准的词",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -140,
+        1080
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ee929b70-c8e0-4f51-b0e2-0f0da227809f",
+              "name": "customerId",
+              "value": "1234567890",
+              "type": "string"
+            },
+            {
+              "id": "b7896459-4ab9-4b82-9170-a0e463b61913",
+              "name": "loginCustomerId",
+              "value": "1234567890",
+              "type": "string"
+            },
+            {
+              "id": "31cc9c54-fbaa-4cc9-87fb-e14c4559443d",
+              "name": "spreadsheetId",
+              "value": "YOUR_GOOGLE_SHEET_ID",
+              "type": "string"
+            },
+            {
+              "id": "289b3377-32ae-4585-adb2-dc22e20e71c9",
+              "name": "reviewSheetName",
+              "value": "Pending Review",
+              "type": "string"
+            },
+            {
+              "id": "446f8cbe-cffb-44b9-bce1-dd26aa800ba7",
+              "name": "notifyEmail",
+              "value": "onlineadseasyapply@gmail.com",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b2430fe0-0734-4422-90d3-8805c16c911f",
+      "name": "Config (Apply)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        100,
+        990
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config (Apply)').first().json.spreadsheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "={{ $('Config (Apply)').first().json.reviewSheetName }}",
+          "cachedResultName": "={{ $('Config (Apply)').first().json.reviewSheetName }}"
+        },
+        "options": {}
+      },
+      "id": "d6376fc5-563a-47e1-a8a3-7bc7bba4a588",
+      "name": "读取审核表所有行",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        340,
+        990
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "function isYes(v) {\n  return typeof v === 'string' && v.trim().toUpperCase() === 'Y';\n}\n\n// Approved=Y 且 Applied 不是 Y（含空白或之前失败的 ERROR）才会被再次尝试写入\nreturn $input.all().filter((item) => {\n  const d = item.json;\n  return isYes(d.Approved) && !isYes(d.Applied);\n});"
+      },
+      "id": "1774f20c-b264-4a5d-a4a7-a736bebc0f46",
+      "name": "筛选：已批准且未执行",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        990
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json);\nconst groups = {};\n\nrows.forEach((r) => {\n  const key = r.CampaignId;\n  if (!groups[key]) {\n    groups[key] = { campaignId: r.CampaignId, campaignName: r.CampaignName, rows: [] };\n  }\n  groups[key].rows.push(r);\n});\n\nreturn Object.values(groups).map((g) => ({ json: g }));"
+      },
+      "id": "4ff4e50d-7542-4be1-b4ef-0514ce3fbb83",
+      "name": "按Campaign分组",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        820,
+        990
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config (Apply)').first().json;\n\nreturn $input.all().map((item) => {\n  const g = item.json;\n\n  const operations = g.rows.map((r) => ({\n    create: {\n      campaign: `customers/${cfg.customerId}/campaigns/${g.campaignId}`,\n      negative: true,\n      keyword: {\n        text: r.SearchTerm,\n        matchType: (r.SuggestedMatchType || 'EXACT').toUpperCase(),\n      },\n    },\n  }));\n\n  return {\n    json: {\n      customerId: cfg.customerId,\n      loginCustomerId: cfg.loginCustomerId,\n      campaignId: g.campaignId,\n      campaignName: g.campaignName,\n      rows: g.rows,\n      requestBody: { operations },\n    },\n  };\n});"
+      },
+      "id": "5dea8c7e-6464-40e2-9a5c-debc0f0afe44",
+      "name": "构建 Google Ads Mutate 请求体",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        990
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://googleads.googleapis.com/v20/customers/{{ $json.customerId }}/campaignCriteria:mutate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleAdsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "developer-token",
+              "value": "={{ $credentials.developerToken }}"
+            },
+            {
+              "name": "login-customer-id",
+              "value": "={{ $json.loginCustomerId || $json.customerId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.requestBody) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "7387c445-b29d-4119-bcba-8dc6bdb49c36",
+      "name": "写入否定关键词(Google Ads API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1300,
+        990
+      ],
+      "credentials": {
+        "googleAdsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Ads account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const httpItems = $input.all();\nconst payloadItems = $('构建 Google Ads Mutate 请求体').all();\nconst now = new Date().toISOString();\n\nconst out = [];\n\nhttpItems.forEach((item, idx) => {\n  const res = item.json; // { statusCode, headers, body } — 因为开启了 fullResponse + neverError\n  const payload = payloadItems[idx].json;\n\n  const ok = res.statusCode >= 200 && res.statusCode < 300 && !(res.body && res.body.error);\n  const errorMsg = ok\n    ? ''\n    : JSON.stringify((res.body && res.body.error) || res.body || res.statusCode).slice(0, 500);\n\n  payload.rows.forEach((r) => {\n    out.push({\n      json: {\n        ...r,\n        Applied: ok ? 'Y' : 'ERROR',\n        AppliedAt: now,\n        Error: errorMsg,\n      },\n    });\n  });\n});\n\nreturn out;"
+      },
+      "id": "24514fee-2416-4518-b06e-638f9973a6f2",
+      "name": "展开写入结果到每一行",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        990
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config (Apply)').first().json.spreadsheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "={{ $('Config (Apply)').first().json.reviewSheetName }}",
+          "cachedResultName": "={{ $('Config (Apply)').first().json.reviewSheetName }}"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "RowId"
+          ],
+          "value": {
+            "RowId": "={{ $json.RowId }}",
+            "Date": "={{ $json.Date }}",
+            "CampaignId": "={{ $json.CampaignId }}",
+            "CampaignName": "={{ $json.CampaignName }}",
+            "AdGroupId": "={{ $json.AdGroupId }}",
+            "AdGroupName": "={{ $json.AdGroupName }}",
+            "SearchTerm": "={{ $json.SearchTerm }}",
+            "SuggestedMatchType": "={{ $json.SuggestedMatchType }}",
+            "ReasonCode": "={{ $json.ReasonCode }}",
+            "ReasonDetail": "={{ $json.ReasonDetail }}",
+            "Impressions": "={{ $json.Impressions }}",
+            "Clicks": "={{ $json.Clicks }}",
+            "CTR": "={{ $json.CTR }}",
+            "Conversions": "={{ $json.Conversions }}",
+            "Cost": "={{ $json.Cost }}",
+            "Approved": "={{ $json.Approved }}",
+            "Applied": "={{ $json.Applied }}",
+            "AppliedAt": "={{ $json.AppliedAt }}",
+            "Error": "={{ $json.Error }}"
+          },
+          "schema": [
+            {
+              "id": "RowId",
+              "displayName": "RowId",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Date",
+              "displayName": "Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "CampaignId",
+              "displayName": "CampaignId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "CampaignName",
+              "displayName": "CampaignName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "AdGroupId",
+              "displayName": "AdGroupId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "AdGroupName",
+              "displayName": "AdGroupName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "SearchTerm",
+              "displayName": "SearchTerm",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "SuggestedMatchType",
+              "displayName": "SuggestedMatchType",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ReasonCode",
+              "displayName": "ReasonCode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ReasonDetail",
+              "displayName": "ReasonDetail",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Impressions",
+              "displayName": "Impressions",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Clicks",
+              "displayName": "Clicks",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "CTR",
+              "displayName": "CTR",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Conversions",
+              "displayName": "Conversions",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Cost",
+              "displayName": "Cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Approved",
+              "displayName": "Approved",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Applied",
+              "displayName": "Applied",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "AppliedAt",
+              "displayName": "AppliedAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Error",
+              "displayName": "Error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "58e1ac0c-8567-47b2-bc9c-1648d67179aa",
+      "name": "更新执行状态回表",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.6,
+      "position": [
+        1780,
+        990
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_ME",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json);\nconst applied = rows.filter((r) => r.Applied === 'Y');\nconst errors = rows.filter((r) => r.Applied === 'ERROR');\n\nconst lines = rows.map((r) => `<tr><td>${r.CampaignName}</td><td>${r.SearchTerm}</td><td>${r.SuggestedMatchType}</td><td>${r.Applied === 'Y' ? '✅ 已加入否定关键词' : ('❌ 失败: ' + r.Error)}</td></tr>`).join('');\n\nconst html = `\n<p>本次自动化任务已处理 <b>${rows.length}</b> 条已审核通过的否定关键词：成功 <b>${applied.length}</b> 条，失败 <b>${errors.length}</b> 条。</p>\n<table border=\"1\" cellpadding=\"6\" cellspacing=\"0\" style=\"border-collapse:collapse;font-family:sans-serif;font-size:13px;\">\n<tr style=\"background:#f2f2f2;\"><th>Campaign</th><th>Search Term</th><th>Match Type</th><th>结果</th></tr>\n${lines}\n</table>\n`;\n\nreturn [{\n  json: {\n    subject: `Google Ads 否定关键词自动执行结果：成功 ${applied.length} / 失败 ${errors.length}`,\n    html,\n  },\n}];"
+      },
+      "id": "9152cedf-f091-41a4-871b-4d24df0c810e",
+      "name": "生成执行结果摘要",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2020,
+        990
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Config (Apply)').first().json.notifyEmail }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "deb10945-5a77-4c80-90fa-7f330ea032d0",
+      "name": "发送执行结果确认邮件",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2260,
+        990
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_ME",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Weekly Scan Trigger (周一 08:00)": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "手动测试运行": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Build GAQL Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build GAQL Query": {
+      "main": [
+        [
+          {
+            "node": "GAQL: 获取搜索词报表",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GAQL: 获取搜索词报表": {
+      "main": [
+        [
+          {
+            "node": "Flatten Search Term Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten Search Term Rows": {
+      "main": [
+        [
+          {
+            "node": "Apply Rule-Based Flags",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Rule-Based Flags": {
+      "main": [
+        [
+          {
+            "node": "命中规则或需AI复核",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "命中规则或需AI复核": {
+      "main": [
+        [
+          {
+            "node": "是否需要AI复核?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "是否需要AI复核?": {
+      "main": [
+        [
+          {
+            "node": "Build AI Batches",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "合并候选词",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Build AI Batches": {
+      "main": [
+        [
+          {
+            "node": "AI判断客服词/非产品词",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI判断客服词/非产品词",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI判断客服词/非产品词": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "合并候选词",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "合并候选词": {
+      "main": [
+        [
+          {
+            "node": "Build Review Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Review Rows": {
+      "main": [
+        [
+          {
+            "node": "写入/更新审核表",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "写入/更新审核表": {
+      "main": [
+        [
+          {
+            "node": "Build Email Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Email Summary": {
+      "main": [
+        [
+          {
+            "node": "发送审核提醒邮件",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Apply Trigger (每天09:00)": {
+      "main": [
+        [
+          {
+            "node": "Config (Apply)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "手动执行：写入已批准的词": {
+      "main": [
+        [
+          {
+            "node": "Config (Apply)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config (Apply)": {
+      "main": [
+        [
+          {
+            "node": "读取审核表所有行",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "读取审核表所有行": {
+      "main": [
+        [
+          {
+            "node": "筛选：已批准且未执行",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "筛选：已批准且未执行": {
+      "main": [
+        [
+          {
+            "node": "按Campaign分组",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "按Campaign分组": {
+      "main": [
+        [
+          {
+            "node": "构建 Google Ads Mutate 请求体",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "构建 Google Ads Mutate 请求体": {
+      "main": [
+        [
+          {
+            "node": "写入否定关键词(Google Ads API)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "写入否定关键词(Google Ads API)": {
+      "main": [
+        [
+          {
+            "node": "展开写入结果到每一行",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "展开写入结果到每一行": {
+      "main": [
+        [
+          {
+            "node": "更新执行状态回表",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "更新执行状态回表": {
+      "main": [
+        [
+          {
+            "node": "生成执行结果摘要",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "生成执行结果摘要": {
+      "main": [
+        [
+          {
+            "node": "发送执行结果确认邮件",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
